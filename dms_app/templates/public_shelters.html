@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Shelters{% endblock %}
+{% block content %}
+<h1>Shelters</h1>
+<p class="muted">Where people can go, and how much space is left. Read-only.</p>
+
+{% for s in shelters %}
+{% set pct = ((100 * s.current_occupancy / s.capacity) | round | int) if s.capacity else 0 %}
+<section class="card">
+  <div class="card-head">
+    <h2>{{ s.shelter_name }}</h2>
+    {% if s.capacity and s.current_occupancy >= s.capacity %}
+      <span class="badge s-deployed">Full</span>
+    {% else %}
+      <span class="badge s-available">{{ s.capacity - s.current_occupancy }} places free</span>
+    {% endif %}
+  </div>
+  <p class="meta">{{ s.location }} &middot; For: {{ s.disaster_name }}</p>
+  <div class="bar"><span style="width: {{ [pct, 100] | min }}%"></span></div>
+  <p class="muted">{{ s.current_occupancy }} of {{ s.capacity }} places taken</p>
+</section>
+{% else %}
+<p>No shelters have been opened yet.</p>
+{% endfor %}
+{% endblock %}

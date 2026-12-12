@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Staff: resources{% endblock %}
+{% block content %}
+<h1>Resources</h1>
+<p class="muted">Supplies in stock. Recording a distribution takes items off these totals automatically.</p>
+
+<details class="card" {{ 'open' if not resources }}>
+  <summary>+ New resource</summary>
+  <form method="post" action="{{ url_for('resource_new') }}" class="grid">
+    {{ csrf() }}
+    <label>Name <input name="resource_name" required></label>
+    <label>Category <input name="category" placeholder="Food, Medical, Shelter..."></label>
+    <label>In stock <input type="number" name="quantity_available" min="0" value="0" required></label>
+    <label>Unit <input name="unit" placeholder="kg, boxes, litres..." required></label>
+    <button>Add resource</button>
+  </form>
+</details>
+
+{% for r in resources %}
+<section class="card">
+  <h2>{{ r.resource_name }} <small class="muted">{{ r.category or 'Uncategorised' }}</small></h2>
+  <div class="item">
+    <form method="post" action="{{ url_for('resource_update', resource_id=r.resource_id) }}" class="row">
+      {{ csrf() }}
+      <label>In stock ({{ r.unit }}) <input type="number" name="quantity_available" min="0" value="{{ r.quantity_available }}" required></label>
+      <button>Set stock</button>
+    </form>
+    <form method="post" action="{{ url_for('resource_delete', resource_id=r.resource_id) }}"
+          data-confirm="Delete the resource '{{ r.resource_name }}'?">
+      {{ csrf() }}<button class="danger">Delete</button>
+    </form>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

@@ -1,5 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
+{% if disasters %}
+<section class="card alert">
+  <h2>Active disasters</h2>
+  {% for d in disasters %}
+  <p class="meta">
+    <strong>{{ d.disaster_name }}</strong> &middot; {{ d.disaster_type }}, {{ d.location }}
+    &middot; Severity: {{ d.severity }}
+    &middot; {{ d.victims }} {{ 'person' if d.victims == 1 else 'people' }} registered, {{ d.assisted }} assisted
+  </p>
+  {% endfor %}
+</section>
+{% endif %}
+
 <h1>Response teams</h1>
 <p class="muted">Live view of who is on each team and what the team is doing. Read-only.</p>
 
@@ -14,6 +27,7 @@
     &middot; Responding to: <strong>{{ t.disaster_name or "No assignment" }}</strong>
     {% if t.leader %}&middot; Leader: {{ t.leader }}{% endif %}
   </p>
+
   {% if t.members %}
   <table>
     <thead><tr><th>Name</th><th>Role</th></tr></thead>
@@ -25,6 +39,19 @@
   </table>
   {% else %}
   <p class="muted">No members assigned yet.</p>
+  {% endif %}
+
+  {% if t.tasks %}
+  <h3>Tasks</h3>
+  <ul class="tasks">
+    {% for k in t.tasks %}
+    <li>
+      <span class="badge s-{{ k.status|lower|replace(' ', '-') }}">{{ k.status }}</span>
+      {{ k.title }}
+      {% if k.assignee %}<span class="muted">&mdash; {{ k.assignee }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </section>
 {% else %}

@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_macros.html" import str_options, id_options, csrf %}
+{% block title %}Staff: victims{% endblock %}
+{% block content %}
+<h1>Victims</h1>
+<p class="muted">Personal data: only staff can see this page. The public only sees totals.</p>
+
+{% if disasters %}
+<details class="card" {{ 'open' if not victims }}>
+  <summary>+ Register a victim</summary>
+  <form method="post" action="{{ url_for('victim_new') }}" class="grid">
+    {{ csrf() }}
+    <label>Disaster <select name="disaster_id" required>{{ id_options(disasters, 'disaster_id', 'disaster_name', selected_disaster) }}</select></label>
+    <label>Full name <input name="full_name" required></label>
+    <label>Age <input type="number" name="age" min="0" max="130"></label>
+    <label>Contact <input name="contact"></label>
+    <label>Injury <select name="injury_status">{{ str_options(injuries, 'None') }}</select></label>
+    <label>Assistance <select name="assistance_status">{{ str_options(assistances, 'Not assisted') }}</select></label>
+    <button>Register</button>
+  </form>
+</details>
+{% else %}
+<p class="flash error">Report a disaster first (Staff &rarr; Disasters), then you can register victims.</p>
+{% endif %}
+
+<form method="get" class="row filter">
+  <label>Show
+    <select name="disaster_id" onchange="this.form.submit()">
+      {{ id_options(disasters, 'disaster_id', 'disaster_name', selected_disaster, 'All disasters') }}
+    </select>
+  </label>
+  <noscript><button>Filter</button></noscript>
+</form>
+
+{% for v in victims %}
+<section class="card">
+  <h2>{{ v.full_name }} <small class="muted">{{ v.disaster_name }}</small></h2>
+  <div class="item">
+    <form method="post" action="{{ url_for('victim_update', victim_id=v.victim_id) }}" class="row">
+      {{ csrf() }}
+      <label>Age <input type="number" name="age" min="0" max="130" value="{{ v.age if v.age is not none else '' }}"></label>
+      <label>Contact <input name="contact" value="{{ v.contact or '' }}"></label>
+      <label>Injury <select name="injury_status">{{ str_options(injuries, v.injury_status) }}</select></label>
+      <label>Assistance <select name="assistance_status">{{ str_options(assistances, v.assistance_status) }}</select></label>
+      <button>Save</button>
+    </form>
+    <form method="post" action="{{ url_for('victim_delete', victim_id=v.victim_id) }}"
+          data-confirm="Remove {{ v.full_name }} from the register?">
+      {{ csrf() }}<button class="danger">Remove</button>
+    </form>
+  </div>
+</section>
+{% else %}
+<p>No victims registered{{ ' for this disaster' if selected_disaster else '' }}.</p>
+{% endfor %}
+{% endblock %}

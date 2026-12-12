@@ -1,31 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Staff panel{% endblock %}
+{% from "_macros.html" import str_options, id_options, csrf %}
+{% block title %}Staff: teams and tasks{% endblock %}
 {% block content %}
-<h1>Staff panel</h1>
-
-{% macro disaster_select(selected) %}
-  <select name="disaster_id">
-    <option value="">No assignment</option>
-    {% for d in disasters %}
-      <option value="{{ d.disaster_id }}" {{ 'selected' if d.disaster_id == selected }}>{{ d.disaster_name }}</option>
-    {% endfor %}
-  </select>
-{% endmacro %}
-
-{% macro status_select(selected) %}
-  <select name="status">
-    {% for s in statuses %}<option {{ 'selected' if s == selected }}>{{ s }}</option>{% endfor %}
-  </select>
-{% endmacro %}
+<h1>Teams &amp; tasks</h1>
 
 <details class="card">
   <summary>+ New team</summary>
   <form method="post" action="{{ url_for('team_new') }}" class="grid">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {{ csrf() }}
     <label>Team name <input name="team_name" required></label>
     <label>Type <input name="team_type" placeholder="Medical, Search and rescue..." required></label>
-    <label>Disaster {{ disaster_select(none) }}</label>
-    <label>Status {{ status_select('Available') }}</label>
+    <label>Disaster <select name="disaster_id">{{ id_options(disasters, 'disaster_id', 'disaster_name', none, 'No assignment') }}</select></label>
+    <label>Status <select name="status">{{ str_options(statuses, 'Available') }}</select></label>
     <label>Leader <input name="leader"></label>
     <label>Contact <input name="contact"></label>
     <button>Create team</button>
@@ -37,53 +23,72 @@
   <h2>{{ t.team_name }} <small class="muted">{{ t.team_type }}</small></h2>
 
   <form method="post" action="{{ url_for('team_update', team_id=t.team_id) }}" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <label>Status {{ status_select(t.status) }}</label>
-    <label>Disaster {{ disaster_select(t.disaster_id) }}</label>
+    {{ csrf() }}
+    <label>Status <select name="status">{{ str_options(statuses, t.status) }}</select></label>
+    <label>Disaster <select name="disaster_id">{{ id_options(disasters, 'disaster_id', 'disaster_name', t.disaster_id, 'No assignment') }}</select></label>
     <label>Leader <input name="leader" value="{{ t.leader or '' }}"></label>
     <button>Save team</button>
   </form>
 
-  <table>
-    <thead><tr><th>Name</th><th>Role</th><th>Team</th><th></th></tr></thead>
-    <tbody>
-    {% for m in t.members %}
-      <tr>
-        <td>{{ m.full_name }}{% if m.contact %}<br><small class="muted">{{ m.contact }}</small>{% endif %}</td>
-        <form method="post" action="{{ url_for('member_update', member_id=m.member_id) }}">
-          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-          <td><input name="role" value="{{ m.role or '' }}"></td>
-          <td>
-            <select name="team_id">
-              {% for other in teams %}
-                <option value="{{ other.team_id }}" {{ 'selected' if other.team_id == t.team_id }}>{{ other.team_name }}</option>
-              {% endfor %}
-            </select>
-          </td>
-          <td><button>Save</button></td>
-        </form>
-        <td>
-          <form method="post" action="{{ url_for('member_delete', member_id=m.member_id) }}"
-                onsubmit="return confirm('Remove {{ m.full_name|e }} from the system?')">
-            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <button class="danger">Remove</button>
-          </form>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="5" class="muted">No members yet.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  <h3>Members</h3>
+  {% for m in t.members %}
+  <div class="item">
+    <form method="post" action="{{ url_for('member_update', member_id=m.member_id) }}" class="row">
+      {{ csrf() }}
+      <div class="grow"><strong>{{ m.full_name }}</strong>
+        {% if m.contact %}<br><small class="muted">{{ m.contact }}</small>{% endif %}</div>
+      <label>Role <input name="role" value="{{ m.role or '' }}"></label>
+      <label>Team <select name="team_id">{{ id_options(teams, 'team_id', 'team_name', t.team_id) }}</select></label>
+      <button>Save</button>
+    </form>
+    <form method="post" action="{{ url_for('member_delete', member_id=m.member_id) }}"
+          data-confirm="Remove {{ m.full_name }} from the system?">
+      {{ csrf() }}<button class="danger">Remove</button>
+    </form>
+  </div>
+  {% else %}
+  <p class="muted">No members yet.</p>
+  {% endfor %}
 
-  <form method="post" action="{{ url_for('member_add') }}" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <form method="post" action="{{ url_for('member_add') }}" class="row add">
+    {{ csrf() }}
     <input type="hidden" name="team_id" value="{{ t.team_id }}">
     <label>Add member <input name="full_name" placeholder="Full name" required></label>
     <label>Role <input name="role"></label>
     <label>Contact <input name="contact"></label>
     <button>Add</button>
   </form>
+
+  <h3>Tasks</h3>
+  {% for k in t.tasks %}
+  <div class="item">
+    <form method="post" action="{{ url_for('task_update', task_id=k.task_id) }}" class="row">
+      {{ csrf() }}
+      <div class="grow"><strong>{{ k.title }}</strong>
+        {% if k.description %}<br><small class="muted">{{ k.description }}</small>{% endif %}</div>
+      <label>Status <select name="status">{{ str_options(task_statuses, k.status) }}</select></label>
+      <label>Assigned to <select name="assigned_to">{{ id_options(t.members, 'member_id', 'full_name', k.assigned_to, 'Nobody') }}</select></label>
+      <button>Save</button>
+    </form>
+    <form method="post" action="{{ url_for('task_delete', task_id=k.task_id) }}"
+          data-confirm="Delete the task '{{ k.title }}'?">
+      {{ csrf() }}<button class="danger">Delete</button>
+    </form>
+  </div>
+  {% else %}
+  <p class="muted">No tasks yet.</p>
+  {% endfor %}
+
+  <form method="post" action="{{ url_for('task_add') }}" class="row add">
+    {{ csrf() }}
+    <input type="hidden" name="team_id" value="{{ t.team_id }}">
+    <label>New task <input name="title" maxlength="150" placeholder="What needs doing?" required></label>
+    <label>Notes <input name="description"></label>
+    <label>Assign to <select name="assigned_to">{{ id_options(t.members, 'member_id', 'full_name', none, 'Nobody') }}</select></label>
+    <button>Add task</button>
+  </form>
 </section>
+{% else %}
+<p>No teams yet. Create one above.</p>
 {% endfor %}
 {% endblock %}

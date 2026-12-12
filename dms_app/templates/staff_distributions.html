@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import id_options, csrf %}
+{% block title %}Staff: distributions{% endblock %}
+{% block content %}
+<h1>Relief distributions</h1>
+
+{% if victims and resources %}
+<section class="card">
+  <h2>Record a distribution</h2>
+  <form method="post" action="{{ url_for('distribution_new') }}">
+    {{ csrf() }}
+    <div class="row">
+      <label>Victim <select name="victim_id" required>{{ id_options(victims, 'victim_id', 'full_name') }}</select></label>
+      <label>Shelter (optional) <select name="shelter_id">{{ id_options(shelters, 'shelter_id', 'shelter_name', none, 'No shelter') }}</select></label>
+    </div>
+    <div id="items">
+      {% for _ in range(3) %}
+      <div class="row item-row">
+        <label>Resource
+          <select name="resource_id">
+            <option value="">&mdash;</option>
+            {% for r in resources %}
+            <option value="{{ r.resource_id }}">{{ r.resource_name }} ({{ r.quantity_available }} {{ r.unit }} left)</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Quantity <input type="number" name="quantity" min="1"></label>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="row add">
+      <button type="button" id="add-row" class="secondary">+ Add another item</button>
+      <button>Record distribution</button>
+    </div>
+  </form>
+</section>
+<script>
+  document.getElementById('add-row').addEventListener('click', function () {
+    var rows = document.querySelectorAll('.item-row');
+    var copy = rows[rows.length - 1].cloneNode(true);
+    copy.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    copy.querySelectorAll('select').forEach(function (s) { s.selectedIndex = 0; });
+    document.getElementById('items').appendChild(copy);
+  });
+</script>
+{% else %}
+<p class="flash error">
+  To record a distribution you need at least one registered victim
+  ({{ 'done' if victims else 'missing' }}) and one resource in stock ({{ 'done' if resources else 'missing' }}).
+</p>
+{% endif %}
+
+<h2>Recent distributions</h2>
+{% for d in distributions %}
+<section class="card">
+  <div class="item">
+    <div class="grow">
+      <strong>{{ d.victim }}</strong> received {{ d.item_list or 'no items' }}<br>
+      <small class="muted">
+        {{ d.distribution_date.strftime('%d %b %Y %H:%M') }} UTC
+        &middot; Shelter: {{ d.shelter_name or 'none' }}
+        &middot; Recorded by {{ d.recorded_by }}
+      </small>
+    </div>
+    <form method="post" action="{{ url_for('distribution_delete', distribution_id=d.distribution_id) }}"
+          data-confirm="Delete this record? The items will be returned to stock.">
+      {{ csrf() }}<button class="danger">Delete</button>
+    </form>
+  </div>
+</section>
+{% else %}
+<p class="muted">Nothing recorded yet.</p>
+{% endfor %}
+{% endblock %}
