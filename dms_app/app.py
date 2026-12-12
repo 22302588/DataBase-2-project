@@ -13,7 +13,11 @@ load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),   # HTTPS-only cookie once hosted on Render
+)
 
 STAFF_GROUPS = {"staff", "admin"}          # user_groups.group_name values allowed to edit
 TEAM_STATUSES = ["Available", "Deployed", "On standby", "Off duty"]
