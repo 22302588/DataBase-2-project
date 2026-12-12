@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Response teams</h1>
+<p class="muted">Live view of who is on each team and what the team is doing. Read-only.</p>
+
+{% for t in teams %}
+<section class="card">
+  <div class="card-head">
+    <h2>{{ t.team_name }}</h2>
+    <span class="badge s-{{ t.status|lower|replace(' ', '-') }}">{{ t.status }}</span>
+  </div>
+  <p class="meta">
+    {{ t.team_type }}
+    &middot; Responding to: <strong>{{ t.disaster_name or "No assignment" }}</strong>
+    {% if t.leader %}&middot; Leader: {{ t.leader }}{% endif %}
+  </p>
+  {% if t.members %}
+  <table>
+    <thead><tr><th>Name</th><th>Role</th></tr></thead>
+    <tbody>
+      {% for m in t.members %}
+      <tr><td>{{ m.full_name }}</td><td>{{ m.role or "—" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No members assigned yet.</p>
+  {% endif %}
+</section>
+{% else %}
+<p>No teams have been created yet.</p>
+{% endfor %}
+{% endblock %}

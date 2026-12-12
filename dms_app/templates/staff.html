@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Staff panel{% endblock %}
+{% block content %}
+<h1>Staff panel</h1>
+
+{% macro disaster_select(selected) %}
+  <select name="disaster_id">
+    <option value="">No assignment</option>
+    {% for d in disasters %}
+      <option value="{{ d.disaster_id }}" {{ 'selected' if d.disaster_id == selected }}>{{ d.disaster_name }}</option>
+    {% endfor %}
+  </select>
+{% endmacro %}
+
+{% macro status_select(selected) %}
+  <select name="status">
+    {% for s in statuses %}<option {{ 'selected' if s == selected }}>{{ s }}</option>{% endfor %}
+  </select>
+{% endmacro %}
+
+<details class="card">
+  <summary>+ New team</summary>
+  <form method="post" action="{{ url_for('team_new') }}" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Team name <input name="team_name" required></label>
+    <label>Type <input name="team_type" placeholder="Medical, Search and rescue..." required></label>
+    <label>Disaster {{ disaster_select(none) }}</label>
+    <label>Status {{ status_select('Available') }}</label>
+    <label>Leader <input name="leader"></label>
+    <label>Contact <input name="contact"></label>
+    <button>Create team</button>
+  </form>
+</details>
+
+{% for t in teams %}
+<section class="card">
+  <h2>{{ t.team_name }} <small class="muted">{{ t.team_type }}</small></h2>
+
+  <form method="post" action="{{ url_for('team_update', team_id=t.team_id) }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Status {{ status_select(t.status) }}</label>
+    <label>Disaster {{ disaster_select(t.disaster_id) }}</label>
+    <label>Leader <input name="leader" value="{{ t.leader or '' }}"></label>
+    <button>Save team</button>
+  </form>
+
+  <table>
+    <thead><tr><th>Name</th><th>Role</th><th>Team</th><th></th></tr></thead>
+    <tbody>
+    {% for m in t.members %}
+      <tr>
+        <td>{{ m.full_name }}{% if m.contact %}<br><small class="muted">{{ m.contact }}</small>{% endif %}</td>
+        <form method="post" action="{{ url_for('member_update', member_id=m.member_id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <td><input name="role" value="{{ m.role or '' }}"></td>
+          <td>
+            <select name="team_id">
+              {% for other in teams %}
+                <option value="{{ other.team_id }}" {{ 'selected' if other.team_id == t.team_id }}>{{ other.team_name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td><button>Save</button></td>
+        </form>
+        <td>
+          <form method="post" action="{{ url_for('member_delete', member_id=m.member_id) }}"
+                onsubmit="return confirm('Remove {{ m.full_name|e }} from the system?')">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="danger">Remove</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No members yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <form method="post" action="{{ url_for('member_add') }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="team_id" value="{{ t.team_id }}">
+    <label>Add member <input name="full_name" placeholder="Full name" required></label>
+    <label>Role <input name="role"></label>
+    <label>Contact <input name="contact"></label>
+    <button>Add</button>
+  </form>
+</section>
+{% endfor %}
+{% endblock %}
