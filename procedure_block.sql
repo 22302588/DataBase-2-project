@@ -1,81 +1,15 @@
---BLOCK 1(TRIGGER): validate stock and keep resources.quantity_available in synchronization
-CREATE OR REPLACE FUNCTION fn_update_stock() RETURNS TRIGGER AS $$
-DECLARE 
-    v_stock INT;
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        SELECT quantity_available INTO v_stock
-        FROM resources WHERE resource_id = NEW.resource_id FOR UPDATE;
-        IF v_stock IS NULL THEN
-            RAISE EXCEPTION 'Resource % does not exist', NEW.resource_id;
-        ELSE IF v_stock < NEW.quantity THEN
-            RAISE EXCEPTION 'Insufficient stock for resource %: requested %, available %',
-                    NEW.resource_id, NEW.quantity, v_stock;
-        END IF;
-        UPDATE resources SET quantity_available = quantity_available - NEW.quantity
-        WHERE resource_id = NEW.resource_id;
-        RETURN NEW;
-    ELSE IF TG_OP = 'DELETE' THEN
-        UPDATE resources SET quantity_available = quantity_available v_stock + OLD.quantity
-        WHERE resource_id = OLD.resource_id;
-        RETURN OLD;
-    END IF;
-    RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_update_stock ON distribution_items;
-CREATE TRIGGER trg_update_stock
-BEFORE INSERT OR DELETE ON distribution_items
-FOR EACH ROW EXECUTE FUNCTION fn_update_stock();
-
-
---BLOCK 2 (TRIGGER): mark a victim as 'Assisted' once relief items are recorded
-CREATE OR REPLACE FUNCTION fn_mark_victim_assisted() RETURNS TRIGGER AS $$
-BEGIN
-    UPDATE victims v 
-    SET assistance_status = 'Assisted'
-    FROM relief_distributions d 
-    WHERE d.Distribution_id = NEW.distribution_id
-        AND v.victim_id = d.victim_id;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_mark_victim_assisted ON distribution_items;
-CREATE TRIGGER trg_mark_victim_assisted
-AFTER INSERT ON distribution_items
-FOR EACH ROW EXECUTE FUNCTION fn_mark_victim_assisted();
-
-
---BLOCK 3 (FUNCTION): free places left in a shelter
-CREATE OR REPLACE FUNCTION shelter_free_space(p_shelter_id INT) RETURNS INT
-AS $$
-DECLARE 
-    v_free INT;
-BEGIN 
-    SELECT capacity - current_occupancy INTO v_free 
-    FROM shelters WHERE shelter_id = p_shelter_id;
-    IF v_free IS NULL THEN 
-        RAISE EXCEPTION 'shelter % not found', p_shelter_id;
-    END IF;
-    RETURN v_free;
-END;
-$$ LANGUAGE plpgsql;
-
-
---BLOCK 4 (PROCEDURE): record a distribution + one item in a single transaction
+-- PROCEDURE 1: record a relief distribution + one item in a single transaction
+-- (the stock trigger validates and deducts; if it raises an error, everything is rolled back)
 CREATE OR REPLACE PROCEDURE distribute_relief(
     p_victim_id INT,
     p_shelter_id INT,
     p_user_id INT,
     p_resource_id INT,
-    p_quantity INT
-)
+    p_quantity INT)
 LANGUAGE plpgsql AS $$
 DECLARE
     v_dist_id INT;
-BEGIN 
+BEGIN
     IF NOT EXISTS (SELECT 1 FROM victims WHERE victim_id = p_victim_id) THEN
         RAISE EXCEPTION 'Victim % not found', p_victim_id;
     END IF;
@@ -84,30 +18,162 @@ BEGIN
     VALUES (p_victim_id, p_shelter_id, p_user_id)
     RETURNING distribution_id INTO v_dist_id;
 
-    --the stock trigger validates and deducts the quantity;
-    --if it raises an error, the whole producere call is rolled back 
     INSERT INTO distribution_items (distribution_id, resource_id, quantity)
     VALUES (v_dist_id, p_resource_id, p_quantity);
-END; 
+END;
 $$;
 
 
---BLOCK 5 (FUNCTION): summary statistics of one disaster 
-CREATE OR REPLACE FUNCTION disaster_summary(p_disaster_id INT)
-RETURNs TABLE(
-    disaster_name VARCHAR,
-    total_victims BIGINT,
-    assisted_victims BIGINT,
-    total_teams BIGINT,
-    total_shelters BIGINT,
-    shelter_capacity BIGINT,
-    items_distributed BIGINT
-) AS $$
+-- PROCEDURE 2: register a new victim (refuses resolved disasters) and return the new id
+CREATE OR REPLACE PROCEDURE register_victim(
+    p_disaster_id INT,
+    p_full_name VARCHAR,
+    p_age INT,
+    p_contact VARCHAR,
+    p_injury_status VARCHAR,
+    p_user_id INT,
+    INOUT p_victim_id INT DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_status VARCHAR;
 BEGIN
-    RETURN QUERY
-    SELECT d.disaster_name,
-        (SELECT COUNT(*) FROM victims v WHERE v.disaster_id = d.disaster_id),
-        (SELECT COUNT(*) FROM victims v WHERE v.disaster_id = d.disaster_id
-                                        AND v.assistance_status = 'Assisted'),
-        (SELECT COUNT(*) FROM response_teams t WHERE t.disaster_id = d.disaster_id),
-        
+    SELECT status INTO v_status FROM disasters WHERE disaster_id = p_disaster_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Disaster % not found', p_disaster_id;
+    ELSIF v_status = 'Resolved' THEN
+        RAISE EXCEPTION 'Disaster % is already resolved: new victims cannot be registered', p_disaster_id;
+    END IF;
+
+    INSERT INTO victims (disaster_id, full_name, age, contact, injury_status, registered_by)
+    VALUES (p_disaster_id, p_full_name, p_age, p_contact, p_injury_status, p_user_id)
+    RETURNING victim_id INTO p_victim_id;
+END;
+$$;
+
+
+-- PROCEDURE 3: change a disaster's status; when 'Resolved', release its deployed teams
+CREATE OR REPLACE PROCEDURE update_disaster_status(
+    p_disaster_id INT,
+    p_new_status VARCHAR,
+    OUT p_teams_released INT)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_new_status NOT IN ('Active', 'Contained', 'Resolved') THEN
+        RAISE EXCEPTION 'Invalid status: % (use Active, Contained or Resolved)', p_new_status;
+    END IF;
+
+    UPDATE disasters SET status = p_new_status WHERE disaster_id = p_disaster_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Disaster % not found', p_disaster_id;
+    END IF;
+
+    p_teams_released := 0;
+    IF p_new_status = 'Resolved' THEN
+        UPDATE response_teams SET status = 'Available'
+        WHERE disaster_id = p_disaster_id AND status = 'Deployed';
+        GET DIAGNOSTICS p_teams_released = ROW_COUNT;
+    END IF;
+END;
+$$;
+
+
+-- PROCEDURE 4: admit people to a shelter (capacity check) and return the places left
+CREATE OR REPLACE PROCEDURE admit_to_shelter(
+    p_shelter_id INT,
+    p_people INT,
+    OUT p_free_space INT)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_free INT;
+BEGIN
+    IF p_people IS NULL OR p_people <= 0 THEN
+        RAISE EXCEPTION 'Number of people must be positive';
+    END IF;
+
+    SELECT capacity - current_occupancy INTO v_free
+    FROM shelters WHERE shelter_id = p_shelter_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Shelter % not found', p_shelter_id;
+    ELSIF p_people > v_free THEN
+        RAISE EXCEPTION 'Shelter % has only % free places: cannot admit % people',
+                        p_shelter_id, v_free, p_people;
+    END IF;
+
+    UPDATE shelters SET current_occupancy = current_occupancy + p_people
+    WHERE shelter_id = p_shelter_id;
+    p_free_space := v_free - p_people;
+END;
+$$;
+
+
+-- PROCEDURE 5: add stock to a resource and return the new quantity
+CREATE OR REPLACE PROCEDURE restock_resource(
+    p_resource_id INT,
+    p_quantity INT,
+    OUT p_new_stock INT)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_quantity IS NULL OR p_quantity <= 0 THEN
+        RAISE EXCEPTION 'Restock quantity must be positive';
+    END IF;
+
+    UPDATE resources SET quantity_available = quantity_available + p_quantity
+    WHERE resource_id = p_resource_id
+    RETURNING quantity_available INTO p_new_stock;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Resource % not found', p_resource_id;
+    END IF;
+END;
+$$;
+
+
+-- PROCEDURE 6: summary statistics of one disaster (results come back as OUT parameters)
+CREATE OR REPLACE PROCEDURE disaster_summary(
+    p_disaster_id INT,
+    OUT disaster_title VARCHAR,
+    OUT total_victims BIGINT,
+    OUT assisted_victims BIGINT,
+    OUT total_teams BIGINT,
+    OUT total_shelters BIGINT,
+    OUT shelter_capacity BIGINT,
+    OUT items_distributed BIGINT)
+LANGUAGE plpgsql AS $$
+BEGIN
+    SELECT d.disaster_name INTO disaster_title
+    FROM disasters d WHERE d.disaster_id = p_disaster_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Disaster % not found', p_disaster_id;
+    END IF;
+
+    SELECT COUNT(*), COUNT(*) FILTER (WHERE v.assistance_status = 'Assisted')
+      INTO total_victims, assisted_victims
+    FROM victims v WHERE v.disaster_id = p_disaster_id;
+
+    SELECT COUNT(*) INTO total_teams
+    FROM response_teams t WHERE t.disaster_id = p_disaster_id;
+
+    SELECT COUNT(*), COALESCE(SUM(s.capacity), 0)
+      INTO total_shelters, shelter_capacity
+    FROM shelters s WHERE s.disaster_id = p_disaster_id;
+
+    SELECT COALESCE(SUM(i.quantity), 0) INTO items_distributed
+    FROM distribution_items i
+    JOIN relief_distributions rd ON rd.distribution_id = i.distribution_id
+    JOIN victims v ON v.victim_id = rd.victim_id
+    WHERE v.disaster_id = p_disaster_id;
+END;
+$$;
+
+
+--EXTRA:reusable report view 
+CREATE OR REPLACE VIEW v_disater_overview AS 
+SELECT d.disaster_id, d.disaster_name, d.disaster_type, d.severity, d.status,
+    COUNT(DISTINCT v.victims_id) AS victims,
+    COUNT(DISTINCT t.team_id) AS teams,
+    COUNT(DISTINCT s.shelter_id) AS shelters
+FROM disasters d 
+LEFT JOIN victims v ON v.disaster_id = d.disaster_id 
+LEFT JOIN response_teams t ON t.disaster_id = d.disaster_id 
+LEFT JOIN shelters s ON s.disaster_id = d.disaster_id
+GROUP BY d.disaster_id, d.disaster_name, d.disaster_type, d.severity, d.status;
+    
