@@ -1,4 +1,4 @@
-/*INSERT INTO Location (city, region) VALUES
+INSERT INTO Location (city, region) VALUES
 ('Nicosia',   'Central'),
 ('Famagusta', 'East'),
 ('Kyrenia',   'North'),
