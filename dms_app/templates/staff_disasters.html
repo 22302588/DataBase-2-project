@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import str_options, csrf %}
+{% block title %}Staff: disasters{% endblock %}
+{% block content %}
+<h1>Disasters</h1>
+
+<details class="card" {{ 'open' if not disasters }}>
+  <summary>+ Report a disaster</summary>
+  <form method="post" action="{{ url_for('disaster_new') }}" class="grid">
+    {{ csrf() }}
+    <label>Name <input name="disaster_name" required></label>
+    <label>Type <input name="disaster_type" placeholder="Flood, Fire, Earthquake..." required></label>
+    <label>Location <input name="location" required></label>
+    <label>Severity <select name="severity">{{ str_options(severities, 'Medium') }}</select></label>
+    <label>Status <select name="status">{{ str_options(statuses, 'Active') }}</select></label>
+    <button>Report</button>
+  </form>
+</details>
+
+{% for d in disasters %}
+<section class="card">
+  <h2>{{ d.disaster_name }} <small class="muted">{{ d.disaster_type }} &middot; {{ d.location }}</small></h2>
+  <form method="post" action="{{ url_for('disaster_update', disaster_id=d.disaster_id) }}" class="row">
+    {{ csrf() }}
+    <label>Severity <select name="severity">{{ str_options(severities, d.severity) }}</select></label>
+    <label>Status <select name="status">{{ str_options(statuses, d.status) }}</select></label>
+    <span class="muted grow">Reported {{ d.date_reported.strftime('%d %b %Y') }}</span>
+    <button>Save</button>
+  </form>
+</section>
+{% else %}
+<p>No disasters reported yet. Report one above before adding shelters or victims.</p>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import id_options, csrf %}
+{% block title %}Staff: shelters{% endblock %}
+{% block content %}
+<h1>Shelters</h1>
+
+{% if disasters %}
+<details class="card" {{ 'open' if not shelters }}>
+  <summary>+ New shelter</summary>
+  <form method="post" action="{{ url_for('shelter_new') }}" class="grid">
+    {{ csrf() }}
+    <label>Disaster <select name="disaster_id" required>{{ id_options(disasters, 'disaster_id', 'disaster_name') }}</select></label>
+    <label>Name <input name="shelter_name" required></label>
+    <label>Location <input name="location" required></label>
+    <label>Capacity <input type="number" name="capacity" min="0" required></label>
+    <label>Currently inside <input type="number" name="current_occupancy" min="0" value="0"></label>
+    <button>Add shelter</button>
+  </form>
+</details>
+{% else %}
+<p class="flash error">Report a disaster first (Staff &rarr; Disasters), then you can add shelters.</p>
+{% endif %}
+
+{% for s in shelters %}
+<section class="card">
+  <h2>{{ s.shelter_name }} <small class="muted">{{ s.location }} &middot; {{ s.disaster_name }}</small></h2>
+  <div class="item">
+    <form method="post" action="{{ url_for('shelter_update', shelter_id=s.shelter_id) }}" class="row">
+      {{ csrf() }}
+      <label>Capacity <input type="number" name="capacity" min="0" value="{{ s.capacity }}" required></label>
+      <label>Currently inside <input type="number" name="current_occupancy" min="0" value="{{ s.current_occupancy }}" required></label>
+      <button>Save</button>
+    </form>
+    <form method="post" action="{{ url_for('shelter_admit', shelter_id=s.shelter_id) }}" class="row">
+      {{ csrf() }}
+      <label>Admit people ({{ s.free_places }} free) <input type="number" name="people" min="1" value="1" required></label>
+      <button>Admit</button>
+    </form>
+    <form method="post" action="{{ url_for('shelter_delete', shelter_id=s.shelter_id) }}"
+          data-confirm="Delete the shelter '{{ s.shelter_name }}'?">
+      {{ csrf() }}<button class="danger">Delete</button>
+    </form>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}
