@@ -26,6 +26,11 @@
       <label>In stock ({{ r.unit }}) <input type="number" name="quantity_available" min="0" value="{{ r.quantity_available }}" required></label>
       <button>Set stock</button>
     </form>
+    <form method="post" action="{{ url_for('resource_restock', resource_id=r.resource_id) }}" class="row">
+      {{ csrf() }}
+      <label>Add stock <input type="number" name="quantity" min="1" value="10" required></label>
+      <button>Restock</button>
+    </form>
     <form method="post" action="{{ url_for('resource_delete', resource_id=r.resource_id) }}"
           data-confirm="Delete the resource '{{ r.resource_name }}'?">
       {{ csrf() }}<button class="danger">Delete</button>

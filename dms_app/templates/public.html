@@ -6,7 +6,7 @@
   {% for d in disasters %}
   <p class="meta">
     <strong>{{ d.disaster_name }}</strong> &middot; {{ d.disaster_type }}, {{ d.location }}
-    &middot; Severity: {{ d.severity }}
+    &middot; Risk level: {{ d.risk }}
     &middot; {{ d.victims }} {{ 'person' if d.victims == 1 else 'people' }} registered, {{ d.assisted }} assisted
   </p>
   {% endfor %}

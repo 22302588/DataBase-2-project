@@ -12,7 +12,7 @@
     {% if s.capacity and s.current_occupancy >= s.capacity %}
       <span class="badge s-deployed">Full</span>
     {% else %}
-      <span class="badge s-available">{{ s.capacity - s.current_occupancy }} places free</span>
+      <span class="badge s-available">{{ s.free_places }} places free</span>
     {% endif %}
   </div>
   <p class="meta">{{ s.location }} &middot; For: {{ s.disaster_name }}</p>

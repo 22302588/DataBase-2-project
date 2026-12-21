@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import id_options %}
+{% block title %}Staff: reports{% endblock %}
+{% block content %}
+<h1>Reports</h1>
+<p class="muted">Management queries from the database team. Each one is plain SQL run live on the current data.</p>
+
+<section class="card">
+  <h2>Disaster summary <small class="muted">procedure <code>disaster_summary</code></small></h2>
+  <form method="get" class="row">
+    <label>Disaster <select name="disaster_id">{{ id_options(disasters, 'disaster_id', 'disaster_name', selected) }}</select></label>
+    <button>Show summary</button>
+  </form>
+  {% if summary %}
+  <table>
+    <tr><th>Disaster</th><td>{{ summary.disaster_title }}</td></tr>
+    <tr><th>Victims</th><td>{{ summary.total_victims }} ({{ summary.assisted_victims }} assisted)</td></tr>
+    <tr><th>Response teams</th><td>{{ summary.total_teams }}</td></tr>
+    <tr><th>Shelters</th><td>{{ summary.total_shelters }} (capacity {{ summary.shelter_capacity }})</td></tr>
+    <tr><th>Items distributed</th><td>{{ summary.items_distributed }}</td></tr>
+  </table>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Disaster overview <small class="muted">view <code>v_disaster_overview</code></small></h2>
+  <table>
+    <tr><th>Disaster</th><th>Type</th><th>Severity</th><th>Status</th><th>Victims</th><th>Teams</th><th>Shelters</th></tr>
+    {% for o in overview %}
+    <tr><td>{{ o.disaster_name }}</td><td>{{ o.disaster_type }}</td><td>{{ o.severity }}</td><td>{{ o.status }}</td>
+        <td>{{ o.victims }}</td><td>{{ o.teams }}</td><td>{{ o.shelters }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+{% for r in reports %}
+<section class="card">
+  <h2>{{ r.code }}. {{ r.title }}</h2>
+  {% if r.rows %}
+  <table>
+    <tr>{% for c in r.columns %}<th>{{ c }}</th>{% endfor %}</tr>
+    {% for row in r.rows %}<tr>{% for c in r.columns %}<td>{{ row[c] }}</td>{% endfor %}</tr>{% endfor %}
+  </table>
+  {% else %}<p class="muted">No rows.</p>{% endif %}
+  <details><summary>Show SQL</summary><pre>{{ r.sql }}</pre></details>
+</section>
+{% endfor %}
+{% endblock %}

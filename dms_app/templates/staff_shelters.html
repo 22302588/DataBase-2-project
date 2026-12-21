@@ -31,6 +31,11 @@
       <label>Currently inside <input type="number" name="current_occupancy" min="0" value="{{ s.current_occupancy }}" required></label>
       <button>Save</button>
     </form>
+    <form method="post" action="{{ url_for('shelter_admit', shelter_id=s.shelter_id) }}" class="row">
+      {{ csrf() }}
+      <label>Admit people ({{ s.free_places }} free) <input type="number" name="people" min="1" value="1" required></label>
+      <button>Admit</button>
+    </form>
     <form method="post" action="{{ url_for('shelter_delete', shelter_id=s.shelter_id) }}"
           data-confirm="Delete the shelter '{{ s.shelter_name }}'?">
       {{ csrf() }}<button class="danger">Delete</button>

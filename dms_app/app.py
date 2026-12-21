@@ -63,6 +63,11 @@ def run(sql, params, ok=None, err="That change could not be saved."):
     """Execute a write; on a database error roll back and show a message instead of crashing."""
     try:
         execute(sql, params)
+    except psycopg2.errors.RaiseException as exc:
+        # a rule written in the database (trigger or procedure) refused the change: show its message
+        get_db().rollback()
+        flash(exc.diag.message_primary, "error")
+        return False
     except psycopg2.Error:
         get_db().rollback()
         flash(err, "error")
@@ -70,6 +75,15 @@ def run(sql, params, ok=None, err="That change could not be saved."):
     if ok:
         flash(ok, "ok")
     return True
+
+
+def call(sql, params=()):
+    """Run a stored procedure (CALL ...) and return its OUT parameters as a dict.
+    Raises psycopg2.errors.RaiseException when the procedure refuses the request.
+    Does NOT commit: the caller commits, so several steps can share one transaction."""
+    with get_db().cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchone() if cur.description else {}
 
 
 def to_int(value):
@@ -183,6 +197,7 @@ def disaster_choices():
 def index():
     disasters = query(
         "SELECT d.disaster_id, d.disaster_name, d.disaster_type, d.location, d.severity, "
+        "  risk_level(d.severity) AS risk, "
         "  (SELECT COUNT(*) FROM victims v WHERE v.disaster_id = d.disaster_id) AS victims, "
         "  (SELECT COUNT(*) FROM victims v WHERE v.disaster_id = d.disaster_id "
         "     AND v.assistance_status = 'Assisted') AS assisted "
@@ -194,7 +209,7 @@ def index():
 def public_shelters():
     shelters = query(
         "SELECT s.shelter_id, s.shelter_name, s.location, s.capacity, s.current_occupancy, "
-        "       d.disaster_name "
+        "       shelter_available(s.shelter_id) AS free_places, d.disaster_name "
         "FROM shelters s JOIN disasters d ON d.disaster_id = s.disaster_id "
         "ORDER BY d.disaster_name, s.shelter_name")
     return render_template("public_shelters.html", shelters=shelters)
@@ -369,9 +384,21 @@ def disaster_update(disaster_id):
     severity, status = one_of("severity", SEVERITIES), one_of("status", DISASTER_STATUSES)
     if severity is None or status is None:
         abort(400)
-    run("UPDATE disasters SET severity = %s, status = %s WHERE disaster_id = %s",
-        (severity, status, disaster_id), ok="Disaster updated.")
-    return redirect(url_for("staff_disasters"))
+    db = get_db()
+    try:
+        # procedure update_disaster_status also frees the teams when a disaster is resolved
+        released = call("CALL update_disaster_status(%s, %s, NULL)", (disaster_id, status))
+        execute("UPDATE disasters SET severity = %s WHERE disaster_id = %s", (severity, disaster_id))
+    except psycopg2.errors.RaiseException as exc:
+        db.rollback()
+        return back("staff_disasters", exc.diag.message_primary)
+    except psycopg2.Error:
+        db.rollback()
+        return back("staff_disasters", "That change could not be saved.")
+    msg = "Disaster updated."
+    if released and released["p_teams_released"]:
+        msg += f" {released['p_teams_released']} team(s) set back to Available."
+    return back("staff_disasters", msg, "ok")
 
 
 # ---------- staff: shelters ----------
@@ -388,7 +415,7 @@ def read_shelter_numbers():
 @staff_required
 def staff_shelters():
     shelters = query(
-        "SELECT s.*, d.disaster_name FROM shelters s "
+        "SELECT s.*, d.disaster_name, shelter_available(s.shelter_id) AS free_places FROM shelters s "
         "JOIN disasters d ON d.disaster_id = s.disaster_id "
         "ORDER BY d.disaster_name, s.shelter_name")
     return render_template("staff_shelters.html", shelters=shelters, disasters=disaster_choices())
@@ -418,6 +445,25 @@ def shelter_update(shelter_id):
     run("UPDATE shelters SET capacity = %s, current_occupancy = %s WHERE shelter_id = %s",
         (*numbers, shelter_id), ok="Shelter updated.")
     return redirect(url_for("staff_shelters"))
+
+
+@app.route("/staff/shelter/<int:shelter_id>/admit", methods=["POST"])
+@staff_required
+def shelter_admit(shelter_id):
+    people = to_int(request.form.get("people"))
+    if people is None or people <= 0:
+        return back("staff_shelters", "Enter how many people to admit (1 or more).")
+    db = get_db()
+    try:
+        row = call("CALL admit_to_shelter(%s, %s, NULL)", (shelter_id, people))   # checks capacity
+        db.commit()
+    except psycopg2.errors.RaiseException as exc:
+        db.rollback()
+        return back("staff_shelters", exc.diag.message_primary)
+    except psycopg2.Error:
+        db.rollback()
+        return back("staff_shelters", "That change could not be saved.")
+    return back("staff_shelters", f"{people} admitted. {row['p_free_space']} places left.", "ok")
 
 
 @app.route("/staff/shelter/<int:shelter_id>/delete", methods=["POST"])
@@ -464,11 +510,23 @@ def victim_new():
         return back("staff_victims", "Disaster, full name, injury and assistance status are required.")
     if not age_ok:
         return back("staff_victims", "Age must be a number between 0 and 130.")
-    run("INSERT INTO victims (disaster_id, registered_by, full_name, age, contact, "
-        "injury_status, assistance_status) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-        (disaster_id, g.user["user_id"], name, age, text("contact"), injury, assistance),
-        ok=f"{name} registered.")
-    return redirect(url_for("staff_victims"))
+    db = get_db()
+    try:
+        # procedure register_victim refuses resolved disasters and returns the new id
+        row = call("CALL register_victim(%s, %s, %s, %s, %s, %s, NULL)",
+                   (disaster_id, name, age, text("contact"), injury, g.user["user_id"]))
+        if assistance != "Not assisted":
+            with db.cursor() as cur:
+                cur.execute("UPDATE victims SET assistance_status = %s WHERE victim_id = %s",
+                            (assistance, row["p_victim_id"]))
+        db.commit()
+    except psycopg2.errors.RaiseException as exc:
+        db.rollback()
+        return back("staff_victims", exc.diag.message_primary)
+    except psycopg2.Error:
+        db.rollback()
+        return back("staff_victims", "That change could not be saved.")
+    return back("staff_victims", f"{name} registered.", "ok")
 
 
 @app.route("/staff/victim/<int:victim_id>/update", methods=["POST"])
@@ -522,6 +580,25 @@ def resource_update(resource_id):
     run("UPDATE resources SET quantity_available = %s WHERE resource_id = %s",
         (qty, resource_id), ok="Stock updated.")
     return redirect(url_for("staff_resources"))
+
+
+@app.route("/staff/resource/<int:resource_id>/restock", methods=["POST"])
+@staff_required
+def resource_restock(resource_id):
+    qty = to_int(request.form.get("quantity"))
+    if qty is None or qty <= 0:
+        return back("staff_resources", "Enter a restock quantity above 0.")
+    db = get_db()
+    try:
+        row = call("CALL restock_resource(%s, %s, NULL)", (resource_id, qty))
+        db.commit()
+    except psycopg2.errors.RaiseException as exc:
+        db.rollback()
+        return back("staff_resources", exc.diag.message_primary)
+    except psycopg2.Error:
+        db.rollback()
+        return back("staff_resources", "That change could not be saved.")
+    return back("staff_resources", f"Restocked. New stock: {row['p_new_stock']}.", "ok")
 
 
 @app.route("/staff/resource/<int:resource_id>/delete", methods=["POST"])
@@ -582,20 +659,14 @@ def distribution_new():
                         (victim_id, shelter_id, g.user["user_id"]))
             dist_id = cur.fetchone()["distribution_id"]
             for rid, qty in items.items():
-                # the WHERE clause makes taking stock safe even if two people submit at once
-                cur.execute("UPDATE resources SET quantity_available = quantity_available - %s "
-                            "WHERE resource_id = %s AND quantity_available >= %s", (qty, rid, qty))
-                if cur.rowcount == 0:
-                    cur.execute("SELECT resource_name FROM resources WHERE resource_id = %s", (rid,))
-                    row = cur.fetchone()
-                    raise ValueError(f"Not enough '{row['resource_name']}' in stock." if row
-                                     else "Unknown resource.")
+                # the database trigger trg_update_stock takes the stock off, and refuses
+                # (RaiseException) when there is not enough, which rolls everything back
                 cur.execute("INSERT INTO distribution_items (distribution_id, resource_id, quantity) "
                             "VALUES (%s, %s, %s)", (dist_id, rid, qty))
         db.commit()
-    except ValueError as exc:
+    except psycopg2.errors.RaiseException as exc:
         db.rollback()
-        return back("staff_distributions", str(exc))
+        return back("staff_distributions", exc.diag.message_primary)
     except psycopg2.Error:
         db.rollback()
         return back("staff_distributions", "Could not record that distribution.")
@@ -608,11 +679,7 @@ def distribution_delete(distribution_id):
     db = get_db()
     try:
         with db.cursor() as cur:
-            # put the stock back, then remove the record
-            cur.execute("UPDATE resources r SET quantity_available = r.quantity_available + di.quantity "
-                        "FROM distribution_items di "
-                        "WHERE di.distribution_id = %s AND di.resource_id = r.resource_id",
-                        (distribution_id,))
+            # deleting the items fires trg_update_stock, which puts the stock back
             cur.execute("DELETE FROM distribution_items WHERE distribution_id = %s", (distribution_id,))
             cur.execute("DELETE FROM relief_distributions WHERE distribution_id = %s", (distribution_id,))
         db.commit()
@@ -620,6 +687,49 @@ def distribution_delete(distribution_id):
         db.rollback()
         return back("staff_distributions", "Could not delete that record.")
     return back("staff_distributions", "Distribution deleted and stock returned.", "ok")
+
+
+# ---------- staff: reports (the team's management queries + stored procedure) ----------
+QUERY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql", "07_select_queries.sql")
+
+
+def load_report_queries():
+    """Split sql/07_select_queries.sql into blocks that start with '-- Qn. Title'."""
+    import re
+    blocks, current = [], None
+    with open(QUERY_FILE, encoding="utf-8") as fh:
+        for line in fh:
+            m = re.match(r"--\s*(Q\d+)\.\s*(.+)", line)
+            if m:
+                current = {"code": m.group(1), "title": m.group(2).strip(), "sql": ""}
+                blocks.append(current)
+            elif current is not None and not line.startswith("-- ====="):
+                current["sql"] += line
+    for b in blocks:
+        b["sql"] = b["sql"].strip()
+    return blocks
+
+
+@app.route("/staff/reports")
+@staff_required
+def staff_reports():
+    reports = []
+    for b in load_report_queries():
+        rows = query(b["sql"])                      # fixed text from our own file, no user input
+        reports.append({**b, "columns": list(rows[0].keys()) if rows else [], "rows": rows})
+    overview = query("SELECT * FROM v_disaster_overview ORDER BY disaster_id")
+    summary = None
+    disaster_id = to_int(request.args.get("disaster_id"))
+    if disaster_id is not None:
+        try:
+            summary = call("CALL disaster_summary(%s, NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
+                           (disaster_id,))
+            get_db().commit()
+        except psycopg2.errors.RaiseException as exc:
+            get_db().rollback()
+            flash(exc.diag.message_primary, "error")
+    return render_template("staff_reports.html", reports=reports, overview=overview,
+                           summary=summary, disasters=disaster_choices(), selected=disaster_id)
 
 
 if __name__ == "__main__":
